@@ -102,6 +102,8 @@ footer a{color:var(--fairway);font-weight:700}
 .par{font-weight:900}
 .par.u{color:#c0392b}
 .row.dnp{opacity:.6}
+.wk.dropped{opacity:.55}
+.wk.dropped .b{text-decoration:line-through}
 .dv-chip{display:inline-block;width:.8em;height:.8em;border-radius:50%;margin-right:.35em;vertical-align:.02em;border:2px solid rgba(255,255,255,.5)}
 @media (max-width:420px){.stats{gap:10px}.stat{min-width:38px}.stat .v{font-size:17px}.hero h1{font-size:26px}}
 
@@ -317,30 +319,59 @@ function parseScore(s){
   return null;
 }
 const fmtPar=n=>n==null||isNaN(n)?"–":n===0?"E":n>0?"+"+n:"−"+Math.abs(n);
-function parseDivision(csv,idx){
+// Hub cell lines look like "White Division (best of weeks 1-2 + week 3) | https://…csv".
+// The label and the scoring rule are optional; a bare link per line works too.
+function parseDivLines(cell){
+  const out=[];
+  (cell||"").split(/\n/).forEach(line=>{
+    const urls=line.match(/https?:\/\/[^\s,|]+/g)||[]; if(!urls.length) return;
+    let label=urls.length===1?clean(line.replace(urls[0],"").replace(/[|]/g," ")).replace(/[:\-–]\s*$/,"").trim():"";
+    const m=label.match(/best\s*(?:1\s*|one\s*)?of\s*(?:playoff\s*)?(?:weeks?|wks?)\s*(\d+)\s*(?:[-–&,]|and|or)\s*(\d+)/i);
+    const best=m?[+m[1],+m[2]].sort((a,b)=>a-b):null;
+    const name=clean(label.replace(/\(.*?\)/g,""))||"";
+    urls.forEach(u=>out.push({url:u,name:urls.length===1?name:"",best}));
+  });
+  return out;
+}
+function parseDivision(csv,idx,opt={}){
   const rows=parseCSV(csv);
   const hi=rows.findIndex(r=>r.some(c=>/^TEAM\s*NAME$/i.test(clean(c))));
   if(hi<0) return null;
   const H=rows[hi].map(clean), col=re=>H.findIndex(h=>re.test(h));
-  const iName=col(/^TEAM\s*NAME$/i), iNum=col(/^TEAM\s*#$/i), iSlot=col(/TIME\s*SLOT/i), iSeed=col(/SEED/i), iRank=col(/RANK/i);
+  const iName=col(/^TEAM\s*NAME$/i), iNum=col(/^TEAM\s*#$/i), iSlot=col(/TIME\s*SLOT/i), iSeed=col(/SEED/i), iRank=col(/RANK/i), iTP=col(/TOTAL\s*TO\s*PAR/i);
   const W=[];H.forEach((h,i)=>{const m=h.match(/^WEEK\s*(\d+)/i);if(m)W.push({n:+m[1],i});});
-  let name="";
-  for(let r=0;r<hi&&!name;r++){for(const c of rows[r]){const m=clean(c).match(/([A-Za-z]+)\s+DIVISION/i);if(m){name=m[1];break;}}}
-  const color=DIV_COLORS[name.toLowerCase()]||"#298cba";
-  name=name?name[0].toUpperCase()+name.slice(1).toLowerCase()+" Division":"Division "+(idx+1);
+  // Name: hub label wins, then a "… - GOLD DIVISION" title row in the tab.
+  let word="";
+  for(let r=0;r<hi&&!word;r++){for(const c of rows[r]){const m=clean(c).match(/([A-Za-z]+)\s+DIVISION/i);if(m){word=m[1];break;}}}
+  let name=opt.name||(word?word[0].toUpperCase()+word.slice(1).toLowerCase()+" Division":"Division "+(idx+1));
+  if(!word){const m=name.match(/^([A-Za-z]+)/);word=m?m[1]:"";}
+  const color=DIV_COLORS[word.toLowerCase()]||"#298cba";
+  const best=opt.best&&W.some(w=>w.n>=opt.best[0]&&w.n<=opt.best[1])?opt.best:null; // e.g. [1,2]: only the better of weeks 1–2 counts
   const teams=[];
   for(let r=hi+1;r<rows.length;r++){
     const row=rows[r], tn=clean(row[iName]); if(!tn||tn==="0") continue;
-    const wk={};let rounds=0,par=0,stk=0,parOK=true,stkOK=true;
-    W.forEach(w=>{const s=parseScore(row[w.i]);if(!s)return;wk[w.n]=s;rounds++;
-      if(s.par==null)parOK=false;else par+=s.par; if(s.stk==null)stkOK=false;else stk+=s.stk;});
+    const wk={};let rounds=0;
+    W.forEach(w=>{const s=parseScore(row[w.i]);if(!s)return;wk[w.n]=s;rounds++;});
+    const posted=W.map(w=>w.n).filter(n=>wk[n]);
+    const allPar=posted.every(n=>wk[n].par!=null), val=n=>allPar?wk[n].par:wk[n].stk;
+    let counted=posted;
+    if(best){
+      const grp=posted.filter(n=>n>=best[0]&&n<=best[1]);
+      if(grp.length>1){const keep=grp.reduce((a,b)=>(val(b)??1e9)<(val(a)??1e9)?b:a);
+        grp.forEach(n=>{if(n!==keep)wk[n].dropped=true;}); counted=posted.filter(n=>!grp.includes(n)||n===keep);}
+    }
+    const sum=k=>counted.length&&counted.every(n=>wk[n][k]!=null)?counted.reduce((a,n)=>a+wk[n][k],0):null;
     teams.push({name:tn,num:iNum>=0?clean(row[iNum]):"",slot:slotInfo(iSlot>=0?row[iSlot]:"").label,seed:iSeed>=0?num(row[iSeed]):null,
-      sheetRank:iRank>=0?num(row[iRank]):null,wk,rounds,par:rounds&&parOK?par:null,stk:rounds&&stkOK?stk:null});
+      sheetRank:iRank>=0?num(row[iRank]):null,sheetPar:iTP>=0&&clean(row[iTP])!==""?num(String(row[iTP]).replace(/[−–]/g,"-").replace(/^E$/i,"0")):null,
+      wk,rounds,par:sum("par"),stk:sum("stk")});
   }
   if(!teams.length) return null;
   const played=teams.filter(t=>t.rounds);
-  // Score to par when every posted week has it (par changes course to course); else raw strokes.
-  const mode=played.every(t=>t.par!=null)?"par":"strokes"; // nobody played yet → still "To par"
+  // Score to par when every posted week has it (par changes course to course). If weeks are
+  // entered as plain strokes but the tab has a filled-in "Total to Par" column, use that.
+  let mode="strokes";
+  if(played.every(t=>t.par!=null)) mode="par";
+  else if(played.every(t=>t.sheetPar!=null)){mode="par";played.forEach(t=>t.par=t.sheetPar);}
   teams.forEach(t=>t.total=mode==="par"?t.par:t.stk);
   const bySeed=(a,b)=>(a.seed??999)-(b.seed??999)||a.name.localeCompare(b.name);
   const useSheet=played.length&&played.every(t=>t.sheetRank!=null); // Ryan's final ranking (tiebreaks) wins if he fills it in
@@ -351,7 +382,22 @@ function parseDivision(csv,idx){
     t.rank=teams.findIndex(x=>x.rounds&&key(x)===k)+1; t.rankLabel=(tied.length>1?"T":"")+t.rank;
   });
   const cur=Math.max(0,...W.filter(w=>teams.some(t=>t.wk[w.n])).map(w=>w.n));
-  return {name,color,mode,weeks:W.map(w=>w.n),cur,teams,posted:teams.filter(t=>t.wk[cur]).length};
+  const D={name,color,mode,best,weeks:W.map(w=>w.n),cur,teams,posted:teams.filter(t=>t.wk[cur]).length};
+  setRuleText(D);
+  return D;
+}
+// Plain-English scoring rule for the notes and the TV chip.
+function setRuleText(D){
+  const n=D.weeks.length, metric=D.mode==="par"?"score to par":"strokes";
+  if(D.best){
+    const rest=D.weeks.filter(w=>w<D.best[0]||w>D.best[1]);
+    const restTxt=rest.length?" plus week"+(rest.length>1?"s ":" ")+rest.join(" & "):"";
+    D.ruleLong=`Each team's better score from playoff weeks ${D.best[0]}–${D.best[1]}${restTxt} counts. Lowest total ${metric} wins. Everyone plays all ${n} weeks.`;
+    D.ruleShort=`Best of wks ${D.best[0]}–${D.best[1]}${rest.length?" + wk "+rest.join(" & "):""}`;
+  }else{
+    D.ruleLong=`Lowest total ${metric} across all ${n} playoff weeks wins the division.`;
+    D.ruleShort=`Lowest total over ${n} weeks wins`;
+  }
 }
 
 /* ---------------- Promos / records ---------------- */
@@ -382,7 +428,7 @@ async function load(){
   }
   const hub=rowsToObjects(await getText(CONFIG.hubLeaguesCsv));
   const metas=hub.map(o=>({name:pick(o,"league"),url:pick(o,"leaderboard","csv","link"),site:!/^n/i.test(pick(o,"website","site")),tv:!/^n/i.test(pick(o,"tv")),bracket:parseBracket(pick(o,"playoff bracket"),pick(o,"bracket slide")),
-    divUrls:(pick(o,"playoff leaderboard")||"").split(/[\s,]+/).filter(u=>/^https?:\/\//.test(u))})).filter(m=>m.name&&m.url);
+    divs:parseDivLines(pick(o,"playoff leaderboard"))})).filter(m=>m.name&&m.url);
   const prev=DATA.source==="live"?DATA:{leagues:[],promos:[],records:[]};
   const leagues=(await Promise.all(metas.map(async m=>{
     const old=prev.leagues.find(l=>l.name===m.name);
@@ -390,12 +436,12 @@ async function load(){
     if(!L) return null;
     L.bracket=m.bracket;
     // One quick try per division tab (no retries), so an unpublished tab can't slow the page down.
-    L.divisions=(await Promise.all(m.divUrls.map(async(u,i)=>{try{return parseDivision(await getText(u,1),i);}
-      catch(e){console.warn("division failed",m.name,i,e);return old?.divisions?.find(d=>d.url===u)||null;}}))).map((d,i)=>d&&Object.assign(d,{url:m.divUrls[i]})).filter(Boolean);
+    L.divisions=(await Promise.all(m.divs.map(async(dv,i)=>{try{return parseDivision(await getText(dv.url,1),i,dv);}
+      catch(e){console.warn("division failed",m.name,i,e);return old?.divisions?.find(d=>d.url===dv.url)||null;}}))).map((d,i)=>d&&Object.assign(d,{url:m.divs[i].url})).filter(Boolean);
     // All divisions play the same number of playoff weeks. An extra, unused "Week N" column
     // in one tab (e.g. Week 4 when playoffs are 3 weeks) is ignored so nothing says "of 4".
     if(L.divisions.length>1){const len=Math.min(...L.divisions.map(d=>d.weeks.length));
-      L.divisions.forEach(d=>{d.weeks=d.weeks.filter((n,i)=>i<len||d.teams.some(t=>t.wk[n]));});}
+      L.divisions.forEach(d=>{d.weeks=d.weeks.filter((n,i)=>i<len||d.teams.some(t=>t.wk[n]));setRuleText(d);});}
     return L;}))).filter(Boolean);
   let promos=prev.promos,records=prev.records;
   try{if(CONFIG.hubPromosCsv)promos=parsePromos(await getText(CONFIG.hubPromosCsv));}catch(e){console.warn(e);}
@@ -412,13 +458,15 @@ const prettyUrl=u=>u.replace(/^https?:\/\/(www\.)?/,"").replace(/\/$/,"");
 
 /* ---------------- Website ---------------- */
 const state={league:null,view:"overall",night:"all",q:"",div:0,open:new Set()};
+// state.div: which playoff panel is showing: -1 = brackets, 0.. = division index
 // During playoffs (bracket or division leaderboards set in the hub), a league opens on its Playoffs view.
 const hasPlayoffs=L=>!!(L&&(L.bracket||L.divisions?.length));
+const firstPanel=id=>DATA.leagues.find(l=>l.id===id)?.bracket?-1:0;
 const defaultView=id=>hasPlayoffs(DATA.leagues.find(l=>l.id===id))?"playoffs":"overall";
 function renderSite(){
   const leagues=DATA.leagues.filter(l=>l.site);
   const h=location.hash.slice(1);
-  if(!state.league){state.league=(h==="records"||leagues.some(l=>l.id===h))?h:leagues[0]?.id;state.view=defaultView(state.league);}
+  if(!state.league){state.league=(h==="records"||leagues.some(l=>l.id===h))?h:leagues[0]?.id;state.view=defaultView(state.league);state.div=firstPanel(state.league);}
   const tabs=[...leagues.map(l=>({id:l.id,name:l.name})),...(DATA.records.length?[{id:"records",name:"Records"}]:[])];
   const L=leagues.find(l=>l.id===state.league);
   document.body.className="";
@@ -442,13 +490,12 @@ function bracketHTML(L){
     <div class="bk-foot"><span>${many?(i===0?"Main bracket":i===1&&list.length===2?"Consolation bracket":"Bracket "+(i+1)):n?"Playoff bracket":"Tap the arrows to flip through"}</span><a href="${esc(B.open(n))}" target="_blank" rel="noopener">Open full screen ↗</a></div>
   </div>`).join("")}</div>`;
 }
-function divisionHTML(L){
-  const Ds=L.divisions; if(state.div>=Ds.length) state.div=0;
-  const D=Ds[state.div], par=D.mode==="par";
+function divisionHTML(L,D){
+  const par=D.mode==="par";
   const head=`<div class="row head"><div>Rank</div><div>Team</div><div class="stats"><div class="stat">${par?"To par":"Strk"}</div><div class="stat">Thru</div></div></div>`;
   const rows=D.teams.map(t=>{
     const id=L.id+"|"+D.name+"|"+t.name, open=state.open.has(id);
-    const detail=D.weeks.map(n=>{const w=t.wk[n];return `<div class="wk${w?"":" na"}"><div class="a">Wk ${n}</div><div class="b">${w?(par?fmtPar(w.par):w.stk):"–"}</div><div class="c">${w&&par&&w.stk?w.stk+" strokes":"&nbsp;"}</div></div>`;}).join("");
+    const detail=D.weeks.map(n=>{const w=t.wk[n];return `<div class="wk${w?"":" na"}${w?.dropped?" dropped":""}"><div class="a">Wk ${n}</div><div class="b">${w?(par&&w.par!=null?fmtPar(w.par):w.stk):"–"}</div><div class="c">${w?.dropped?"doesn't count":w&&par&&w.par!=null&&w.stk?w.stk+" strokes":"&nbsp;"}</div></div>`;}).join("");
     const v=par?fmtPar(t.total):(t.total??"–");
     return `<button class="row${open?" open":""}${t.rounds?"":" dnp"}" data-row="${esc(id)}" aria-expanded="${open}">
       <div class="rk${t.rank===1?" top1":""} num">${t.rankLabel}</div>
@@ -456,10 +503,9 @@ function divisionHTML(L){
       <div class="stats"><div class="stat"><div class="v num par${par&&t.total<0?" u":""}">${esc(v)}</div></div><div class="stat"><div class="v num">${t.rounds||"–"}</div></div></div>
       <div class="detail"><div class="wk-grid">${detail}</div></div></button>`;}).join("");
   const wkTxt=D.cur?`Playoff week <b>${D.cur}</b> of ${D.weeks.length}`+(D.posted<D.teams.length?` · ${D.posted} of ${D.teams.length} teams posted`:""):`Playoffs start soon · ${D.teams.length} teams`;
-  return `${Ds.length>1?`<div class="seg" role="group" aria-label="Division" style="margin-bottom:10px">${Ds.map((d,i)=>`<button class="dv" data-div="${i}" aria-pressed="${i===state.div}"><i style="background:${d.color}"></i>${esc(d.name.replace(/ Division$/,""))}</button>`).join("")}</div>`:""}
-    <div class="status" style="margin:0 2px 10px">${esc(D.name)} · ${wkTxt}</div>
+  return `<div class="status" style="margin:0 2px 10px">${esc(D.name)} · ${wkTxt}</div>
     <div class="board">${head}${rows}</div>
-    <p class="note">Lowest total ${par?"score to par":"strokes"} across all ${D.weeks.length} playoff weeks wins the division. Ties share a spot. Tap a team for week-by-week scores.</p>`;
+    <p class="note">${esc(D.ruleLong)} Ties share a spot. Tap a team for week-by-week scores.</p>`;
 }
 function leagueHTML(L){
   if(state.view==="playoffs"&&!hasPlayoffs(L)) state.view="overall";
@@ -467,12 +513,15 @@ function leagueHTML(L){
   const cur=L.cur, wkCount=L.weeks.length;
   let status="";
   if(state.view==="playoffs"){
-    const divs=L.divisions?.length;
+    const divs=L.divisions?.length||0;
+    const panels=[...(L.bracket?[{id:-1,name:L.bracket&&divs?"Brackets":"Bracket",color:null}]:[]),...(L.divisions||[]).map((d,i)=>({id:i,name:d.name.replace(/ Division$/,""),color:d.color}))];
+    if(!panels.some(p=>p.id===state.div)) state.div=panels[0].id;
+    const showBk=state.div===-1;
     return `<div class="lg-head"><h2>${esc(L.name)}</h2><div class="status"><b>Playoffs</b> · ${divs&&!L.bracket?"Updated after every playoff round":"Brackets update as matches finish"}</div></div>
     <div class="controls"><div class="seg" role="group" aria-label="View">${views.map(([v,l])=>`<button data-view="${v}" aria-pressed="${state.view===v}"${v==="playoffs"?' class="po"':""}>${l}</button>`).join("")}</div></div>
-    ${divs?divisionHTML(L):""}
-    ${L.bracket?`${divs?'<div style="height:16px"></div>':""}${bracketHTML(L)}
-    <p class="note">On your phone, turn it sideways or tap “Open full screen” for a bigger view. Regular-season standings are under Standings.</p>`:""}`;
+    ${panels.length>1?`<div class="seg" role="group" aria-label="Playoff group" style="margin-bottom:10px">${panels.map(p=>`<button class="dv" data-div="${p.id}" aria-pressed="${p.id===state.div}">${p.color?`<i style="background:${p.color}"></i>`:"🏆 "}${esc(p.name)}</button>`).join("")}</div>`:""}
+    ${showBk?`${bracketHTML(L)}
+    <p class="note">On your phone, turn it sideways or tap “Open full screen” for a bigger view. Regular-season standings are under Standings.</p>`:divisionHTML(L,L.divisions[state.div])}`;
   }
   if(L.mode==="none") status="Season starting soon";
   else{const wl=weekList(L,cur);status=`Week <b>${cur}</b>`+(wl.posted<wl.total?` · ${wl.posted} of ${wl.total} ${L.kind==="team"?"teams":"players"} posted`:"");}
@@ -519,7 +568,7 @@ function recordsHTML(){
 }
 function bindSite(){
   const app=document.getElementById("app");
-  app.querySelectorAll("[data-tab]").forEach(b=>b.onclick=()=>{state.league=b.dataset.tab;state.view=defaultView(state.league);state.div=0;state.night="all";state.q="";state.open.clear();try{history.replaceState(null,"","#"+state.league);}catch(e){}renderSite();});
+  app.querySelectorAll("[data-tab]").forEach(b=>b.onclick=()=>{state.league=b.dataset.tab;state.view=defaultView(state.league);state.div=firstPanel(state.league);state.night="all";state.q="";state.open.clear();try{history.replaceState(null,"","#"+state.league);}catch(e){}renderSite();});
   app.querySelectorAll("[data-view]").forEach(b=>b.onclick=()=>{state.view=b.dataset.view;renderSite();});
   app.querySelectorAll("[data-div]").forEach(b=>b.onclick=()=>{state.div=+b.dataset.div;renderSite();});
   app.querySelectorAll("[data-night]").forEach(b=>b.onclick=()=>{state.night=b.dataset.night;renderSite();});
@@ -537,8 +586,8 @@ function buildSlides(){
   leagues.forEach((L,i)=>{
     // Playoffs: the bracket slides replace the (now frozen) standings slide.
     if(hasPlayoffs(L)){
-      (L.divisions||[]).forEach((D,j)=>out.push({type:"division",L,D,j}));
       if(L.bracket){const s=L.bracket.slides.length?L.bracket.slides:[null];s.forEach((n,j)=>out.push({type:"bracket",L,n,j,of:s.length}));}
+      (L.divisions||[]).forEach((D,j)=>out.push({type:"division",L,D,j}));
     }
     else out.push({type:"league",L});
     if(promos.length){out.push({type:"promo",P:promos[p%promos.length]});p++;}});
@@ -576,7 +625,7 @@ function tvDivisionHTML(L,D){
   return `<div class="s-kicker po">Playoffs · ${D.cur?`Week ${D.cur} of ${D.weeks.length}`:"Starting soon"}</div>
   <div class="s-title"><span class="dv-chip" style="background:${D.color}"></span>${esc(D.name)}<span class="pill">${esc(L.name)}</span></div>
   <div class="tv-board${two?" two":""}">${cols.map(c=>`<div class="tv-col">${head}${c.map(row).join("")}</div>`).join("")}</div>
-  <div class="tv-side">${low?`<div class="chip"><div class="a">Low round · Playoff week ${D.cur}</div><div class="b">${esc(low.name)} · ${par?fmtPar(low.wk[D.cur].par):low.wk[D.cur].stk}</div></div>`:""}<div class="chip"><div class="a">How it works</div><div class="b">Lowest total over ${D.weeks.length} weeks wins</div></div></div>`;
+  <div class="tv-side">${low?`<div class="chip"><div class="a">Low round · Playoff week ${D.cur}</div><div class="b">${esc(low.name)} · ${par?fmtPar(low.wk[D.cur].par):low.wk[D.cur].stk}</div></div>`:""}<div class="chip"><div class="a">How it works</div><div class="b">${esc(D.ruleShort)}${D.best?" · lowest total wins":""}</div></div></div>`;
 }
 function tvPromoHTML(P){
   const img=P.image;
@@ -640,14 +689,14 @@ async function boot(){
   isTV()?renderTV():renderSite();
 }
 boot();
-window.addEventListener("hashchange",()=>{if(isTV())renderTV();else{clearInterval(tvTimer);tvKeys="";const h=location.hash.slice(1);if(h&&h!==state.league&&(h==="records"||DATA.leagues.some(l=>l.id===h))){state.league=h;state.view=defaultView(h);state.div=0;}renderSite();}});
+window.addEventListener("hashchange",()=>{if(isTV())renderTV();else{clearInterval(tvTimer);tvKeys="";const h=location.hash.slice(1);if(h&&h!==state.league&&(h==="records"||DATA.leagues.some(l=>l.id===h))){state.league=h;state.view=defaultView(h);state.div=firstPanel(h);}renderSite();}});
 const siteBracketKey=()=>DATA.leagues.find(l=>l.id===state.league)?.bracket?.key||"";
 setInterval(async()=>{try{
   const before=siteBracketKey();await load();
   if(isTV()) return renderTV();
   if(document.activeElement?.classList.contains("search")) return;
   const Lc=DATA.leagues.find(l=>l.id===state.league);
-  if(state.view==="playoffs"&&Lc?.bracket&&siteBracketKey()===before) return; // don't reload a bracket out from under someone reading it
+  if(state.view==="playoffs"&&state.div===-1&&Lc?.bracket&&siteBracketKey()===before) return; // don't reload a bracket out from under someone reading it
   renderSite();
 }catch(e){}},CONFIG.refreshMinutes*60000);
 if(isTV()) setTimeout(()=>location.reload(),6*3600000); // fresh start every 6 hours on the TV
