@@ -2689,6 +2689,10 @@ async function load(){
     // One quick try per division tab (no retries), so an unpublished tab can't slow the page down.
     L.divisions=(await Promise.all(m.divUrls.map(async(u,i)=>{try{return parseDivision(await getText(u,1),i);}
       catch(e){console.warn("division failed",m.name,i,e);return old?.divisions?.find(d=>d.url===u)||null;}}))).map((d,i)=>d&&Object.assign(d,{url:m.divUrls[i]})).filter(Boolean);
+    // All divisions play the same number of playoff weeks. An extra, unused "Week N" column
+    // in one tab (e.g. Week 4 when playoffs are 3 weeks) is ignored so nothing says "of 4".
+    if(L.divisions.length>1){const len=Math.min(...L.divisions.map(d=>d.weeks.length));
+      L.divisions.forEach(d=>{d.weeks=d.weeks.filter((n,i)=>i<len||d.teams.some(t=>t.wk[n]));});}
     return L;}))).filter(Boolean);
   let promos=prev.promos,records=prev.records;
   try{if(CONFIG.hubPromosCsv)promos=parsePromos(await getText(CONFIG.hubPromosCsv));}catch(e){console.warn(e);}
