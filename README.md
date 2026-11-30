@@ -27,3 +27,7 @@ Ryan keeps building brackets in Google Slides. He publishes the deck (File → S
 - `src/`: source (`index.src.html`), build script, logos, and a snapshot of sheet data used as an offline fallback
 
 The hub, promos, and records CSV links are set in `CONFIG` at the top of `src/index.src.html`. Rebuild with `python3 src/build.py`.
+
+## Playoff division leaderboards (cumulative, no head-to-head)
+
+Used by the 4-Person Scramble. Each division is its own tab in the league master sheet (e.g. `GOLD DIVISION PLAYOFF LEADERBOARD`), published to the web alongside LEADERBOARD (never the week tabs). The published CSV links go in the hub's **Playoff Leaderboards** cell, one per line. The site ranks teams by total to par across the playoff weeks (ties share a spot; Ryan's Playoff Ranking column wins once filled in for every team that has played), shows a Gold/Green/White switcher on phones, and gives each division its own TV slide in place of the regular-season standings. Playoff length = the shortest division's week columns, so a stray extra week column is ignored.
