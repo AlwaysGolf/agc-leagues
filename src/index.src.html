@@ -461,7 +461,7 @@ const state={league:null,view:"overall",night:"all",q:"",div:0,open:new Set()};
 // state.div: which playoff panel is showing: -1 = brackets, 0.. = division index
 // During playoffs (bracket or division leaderboards set in the hub), a league opens on its Playoffs view.
 const hasPlayoffs=L=>!!(L&&(L.bracket||L.divisions?.length));
-const firstPanel=id=>DATA.leagues.find(l=>l.id===id)?.bracket?-1:0;
+const firstPanel=()=>0;
 const defaultView=id=>hasPlayoffs(DATA.leagues.find(l=>l.id===id))?"playoffs":"overall";
 function renderSite(){
   const leagues=DATA.leagues.filter(l=>l.site);
@@ -507,6 +507,12 @@ function divisionHTML(L,D){
     <div class="board">${head}${rows}</div>
     <p class="note">${esc(D.ruleLong)} Ties share a spot. Tap a team for week-by-week scores.</p>`;
 }
+function divisionBlock(L){
+  const Ds=L.divisions;
+  return `${L.bracket&&Ds.length===1?`<div class="lg-head" style="margin:0 0 8px"><h2 style="font-size:20px"><span class="dv-chip" style="background:${Ds[0].color};border-color:rgba(18,48,29,.35)"></span>${esc(Ds[0].name)}</h2></div>`:""}
+  ${Ds.length>1?`<div class="seg" role="group" aria-label="Division" style="margin-bottom:10px">${Ds.map((d,i)=>`<button class="dv" data-div="${i}" aria-pressed="${i===state.div}"><i style="background:${d.color}"></i>${esc(d.name.replace(/ Division$/,""))}</button>`).join("")}</div>`:""}
+  ${divisionHTML(L,Ds[state.div])}`;
+}
 function leagueHTML(L){
   if(state.view==="playoffs"&&!hasPlayoffs(L)) state.view="overall";
   const views=[...(hasPlayoffs(L)?[["playoffs","🏆 Playoffs"]]:[]),["overall","Standings"],...L.played.map(n=>[String(n),"Week "+n])];
@@ -514,14 +520,12 @@ function leagueHTML(L){
   let status="";
   if(state.view==="playoffs"){
     const divs=L.divisions?.length||0;
-    const panels=[...(L.bracket?[{id:-1,name:L.bracket&&divs?"Brackets":"Bracket",color:null}]:[]),...(L.divisions||[]).map((d,i)=>({id:i,name:d.name.replace(/ Division$/,""),color:d.color}))];
-    if(!panels.some(p=>p.id===state.div)) state.div=panels[0].id;
-    const showBk=state.div===-1;
+    if(!(state.div>=0&&state.div<divs)) state.div=0;
     return `<div class="lg-head"><h2>${esc(L.name)}</h2><div class="status"><b>Playoffs</b> · ${divs&&!L.bracket?"Updated after every playoff round":"Brackets update as matches finish"}</div></div>
     <div class="controls"><div class="seg" role="group" aria-label="View">${views.map(([v,l])=>`<button data-view="${v}" aria-pressed="${state.view===v}"${v==="playoffs"?' class="po"':""}>${l}</button>`).join("")}</div></div>
-    ${panels.length>1?`<div class="seg" role="group" aria-label="Playoff group" style="margin-bottom:10px">${panels.map(p=>`<button class="dv" data-div="${p.id}" aria-pressed="${p.id===state.div}">${p.color?`<i style="background:${p.color}"></i>`:"🏆 "}${esc(p.name)}</button>`).join("")}</div>`:""}
-    ${showBk?`${bracketHTML(L)}
-    <p class="note">On your phone, turn it sideways or tap “Open full screen” for a bigger view. Regular-season standings are under Standings.</p>`:divisionHTML(L,L.divisions[state.div])}`;
+    ${L.bracket?`${bracketHTML(L)}
+    <p class="note">On your phone, turn it sideways or tap “Open full screen” for a bigger view. Regular-season standings are under Standings.</p>`:""}
+    ${divs?`<div id="divbox"${L.bracket?' style="margin-top:26px"':""}>${divisionBlock(L)}</div>`:""}`;
   }
   if(L.mode==="none") status="Season starting soon";
   else{const wl=weekList(L,cur);status=`Week <b>${cur}</b>`+(wl.posted<wl.total?` · ${wl.posted} of ${wl.total} ${L.kind==="team"?"teams":"players"} posted`:"");}
@@ -696,7 +700,10 @@ setInterval(async()=>{try{
   if(isTV()) return renderTV();
   if(document.activeElement?.classList.contains("search")) return;
   const Lc=DATA.leagues.find(l=>l.id===state.league);
-  if(state.view==="playoffs"&&state.div===-1&&Lc?.bracket&&siteBracketKey()===before) return; // don't reload a bracket out from under someone reading it
+  if(state.view==="playoffs"&&Lc?.bracket&&siteBracketKey()===before){ // don't reload a bracket out from under someone reading it
+    const box=document.getElementById("divbox"); if(box&&Lc.divisions?.length){box.innerHTML=divisionBlock(Lc);bindSite();}
+    return;
+  }
   renderSite();
 }catch(e){}},CONFIG.refreshMinutes*60000);
 if(isTV()) setTimeout(()=>location.reload(),6*3600000); // fresh start every 6 hours on the TV
