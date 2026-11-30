@@ -2637,7 +2637,7 @@ function parseDivision(csv,idx){
   if(!teams.length) return null;
   const played=teams.filter(t=>t.rounds);
   // Score to par when every posted week has it (par changes course to course); else raw strokes.
-  const mode=played.length&&played.every(t=>t.par!=null)?"par":"strokes";
+  const mode=played.every(t=>t.par!=null)?"par":"strokes"; // nobody played yet → still "To par"
   teams.forEach(t=>t.total=mode==="par"?t.par:t.stk);
   const bySeed=(a,b)=>(a.seed??999)-(b.seed??999)||a.name.localeCompare(b.name);
   const useSheet=played.length&&played.every(t=>t.sheetRank!=null); // Ryan's final ranking (tiebreaks) wins if he fills it in
